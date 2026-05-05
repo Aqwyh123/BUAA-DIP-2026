@@ -1,373 +1,174 @@
 #include "imgcodecs/imgcodecs.hpp"
 
-#include <algorithm>
+#include "grfmts.hpp"
+
 #include <cctype>
-#include <cmath>
+#include <array>
 #include <filesystem>
 #include <fstream>
-#include <limits>
+#include <functional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
-namespace {
-enum class NetpbmKind
+namespace
 {
-    Pbm,
-    Pgm,
-    Ppm
-};
-
-struct NetpbmHeader
-{
-    NetpbmKind kind{};
-    bool binary{false};
-    std::size_t cols{0};
-    std::size_t rows{0};
-    int maxValue{1};
-};
-
-std::string readHeaderToken(std::istream& input)
-{
-    std::string token;
-
-    char ch = '\0';
-    while (input.get(ch))
+    std::string lowercaseExt(const std::string& imagePath)
     {
-        if (std::isspace(static_cast<unsigned char>(ch)) != 0)
+        std::string ext = std::filesystem::path(imagePath).extension().string();
+        for (char& ch : ext)
         {
-            continue;
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         }
-        if (ch == '#')
-        {
-            input.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-            continue;
-        }
-        token.push_back(ch);
-        break;
+        return ext;
     }
 
-    while (input.get(ch))
+    using DecodeFn = std::function<mcv::Mat(const std::string &, int)>;
+    using EncodeFn = std::function<bool(const std::string &, const mcv::Mat &, const std::vector<int> &)>;
+
+    struct DecoderEntry
     {
-        if (std::isspace(static_cast<unsigned char>(ch)) != 0)
-        {
-            break;
-        }
-        token.push_back(ch);
-    }
+        std::array<char, 2> signature{};
+        DecodeFn decode;
+    };
 
-    if (token.empty())
+    struct EncoderEntry
     {
-        throw std::runtime_error("Unexpected end of PGM header");
-    }
+        std::string_view ext;
+        EncodeFn encode;
+    };
 
-    return token;
-}
-
-NetpbmHeader parseHeader(std::istream& input)
-{
-    const std::string magic = readHeaderToken(input);
-
-    NetpbmHeader header{};
-    if (magic == "P1")
+    const std::array<DecoderEntry, 2>& decoderRegistry()
     {
-        header.kind = NetpbmKind::Pbm;
-        header.binary = false;
-    }
-    else if (magic == "P4")
-    {
-        header.kind = NetpbmKind::Pbm;
-        header.binary = true;
-    }
-    else if (magic == "P2")
-    {
-        header.kind = NetpbmKind::Pgm;
-        header.binary = false;
-    }
-    else if (magic == "P5")
-    {
-        header.kind = NetpbmKind::Pgm;
-        header.binary = true;
-    }
-    else if (magic == "P3")
-    {
-        header.kind = NetpbmKind::Ppm;
-        header.binary = false;
-    }
-    else if (magic == "P6")
-    {
-        header.kind = NetpbmKind::Ppm;
-        header.binary = true;
-    }
-    else
-    {
-        throw std::runtime_error("Only PBM/PGM/PPM formats are supported");
-    }
-
-    header.cols = static_cast<std::size_t>(std::stoul(readHeaderToken(input)));
-    header.rows = static_cast<std::size_t>(std::stoul(readHeaderToken(input)));
-
-    if (header.rows == 0 || header.cols == 0)
-    {
-        throw std::runtime_error("Invalid image dimensions");
-    }
-
-    if (header.kind != NetpbmKind::Pbm)
-    {
-        header.maxValue = std::stoi(readHeaderToken(input));
-        if (header.maxValue <= 0 || header.maxValue > 65535)
-        {
-            throw std::runtime_error("Invalid max value in Netpbm header");
-        }
-    }
-
-    return header;
-}
-
-void skipRasterWhitespace(std::istream& input)
-{
-    char ch = '\0';
-    while (input.get(ch))
-    {
-        if (std::isspace(static_cast<unsigned char>(ch)) != 0)
-        {
-            continue;
-        }
-        input.unget();
-        return;
-    }
-    throw std::runtime_error("Unexpected end of file before raster data");
-}
-
-std::uint8_t toGrayFromBit(const int bit)
-{
-    return static_cast<std::uint8_t>(bit == 0 ? 255 : 0);
-}
-
-std::uint8_t scaleSampleToByte(const int sample, const int maxValue)
-{
-    const double scaled = static_cast<double>(sample) / static_cast<double>(maxValue) * 255.0;
-    const int rounded = static_cast<int>(std::lround(scaled));
-    return static_cast<std::uint8_t>(std::clamp(rounded, 0, 255));
-}
-
-int readBinarySample(std::istream& input, const int maxValue)
-{
-    if (maxValue <= 255)
-    {
-        const int byte = input.get();
-        if (byte == std::char_traits<char>::eof())
-        {
-            throw std::runtime_error("Unexpected end of binary raster data");
-        }
-        return byte;
-    }
-
-    const int high = input.get();
-    const int low = input.get();
-    if (high == std::char_traits<char>::eof() || low == std::char_traits<char>::eof())
-    {
-        throw std::runtime_error("Unexpected end of binary raster data");
-    }
-    return high << 8 | low;
-}
-
-std::string lowercaseExt(const std::string& imagePath)
-{
-    std::string ext = std::filesystem::path(imagePath).extension().string();
-    for (char& ch : ext)
-    {
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    }
-    return ext;
-}
-
-void writePgm(const mcv::Mat& image, std::ofstream& output)
-{
-    output << "P5\n" << image.cols() << ' ' << image.rows() << "\n255\n";
-    output.write(reinterpret_cast<const char*>(image.data().data()),
-                 static_cast<std::streamsize>(image.size()));
-}
-
-void writePpm(const mcv::Mat& image, std::ofstream& output)
-{
-    output << "P6\n" << image.cols() << ' ' << image.rows() << "\n255\n";
-    for (const std::uint8_t pixel : image.data())
-    {
-        const char rgb[3] = {static_cast<char>(pixel), static_cast<char>(pixel),
-                             static_cast<char>(pixel)};
-        output.write(rgb, 3);
-    }
-}
-
-void writePbm(const mcv::Mat& image, std::ofstream& output)
-{
-    output << "P4\n" << image.cols() << ' ' << image.rows() << "\n";
-
-    const std::size_t bytesPerRow = (image.cols() + 7U) / 8U;
-    for (std::size_t row = 0; row < image.rows(); ++row)
-    {
-        for (std::size_t byteIndex = 0; byteIndex < bytesPerRow; ++byteIndex)
-        {
-            std::uint8_t packed = 0;
-            for (std::size_t bit = 0; bit < 8; ++bit)
-            {
-                const std::size_t col = byteIndex * 8U + bit;
-                if (col >= image.cols())
+        static const std::array entries = {
+            DecoderEntry{
+                {'B', 'M'},
+                [](const std::string& filename, const int flags)
                 {
-                    continue;
+                    mcv::BmpDecoder decoder(filename, flags);
+                    mcv::Mat image;
+                    return decoder.readData(image) ? image : mcv::Mat();
                 }
-                const std::uint8_t pixel = image.at(row, col);
-                const std::uint8_t pbmBit = pixel < 128U ? 1U : 0U;
-                packed |= static_cast<std::uint8_t>(pbmBit << (7U - bit));
+            },
+            DecoderEntry{
+                {'P', '\0'},
+                [](const std::string& filename, const int flags)
+                {
+                    mcv::PxMDecoder decoder(filename, flags);
+                    mcv::Mat image;
+                    return decoder.readData(image) ? image : mcv::Mat();
+                }
             }
-            output.put(static_cast<char>(packed));
-        }
+        };
+        return entries;
     }
-}
+
+    const std::array<EncoderEntry, 5>& encoderRegistry()
+    {
+        static const std::array entries = {
+            EncoderEntry{
+                ".bmp",
+                [](const std::string& filename, const mcv::Mat& image, const std::vector<int>& params)
+                {
+                    const mcv::BmpEncoder encoder(filename);
+                    return encoder.write(image, params);
+                }
+            },
+            EncoderEntry{
+                ".pbm",
+                [](const std::string& filename, const mcv::Mat& image, const std::vector<int>& params)
+                {
+                    return mcv::PxMEncoder(mcv::PXM_TYPE_PBM, filename).write(image, params);
+                }
+            },
+            EncoderEntry{
+                ".ppm",
+                [](const std::string& filename, const mcv::Mat& image, const std::vector<int>& params)
+                {
+                    return mcv::PxMEncoder(mcv::PXM_TYPE_PPM, filename).write(image, params);
+                }
+            },
+            EncoderEntry{
+                ".pgm",
+                [](const std::string& filename, const mcv::Mat& image, const std::vector<int>& params)
+                {
+                    return mcv::PxMEncoder(mcv::PXM_TYPE_PGM, filename).write(image, params);
+                }
+            },
+            EncoderEntry{
+                ".pnm",
+                [](const std::string& filename, const mcv::Mat& image, const std::vector<int>& params)
+                {
+                    return mcv::PxMEncoder(mcv::PXM_TYPE_AUTO, filename).write(image, params);
+                }
+            }
+        };
+        return entries;
+    }
 } // namespace
 
-namespace mcv {
-Mat imread(const std::string& filename, const int flags)
+namespace mcv
 {
-    if (flags != IMREAD_GRAYSCALE && flags != IMREAD_COLOR_BGR)
+    Mat imread(const std::string& filename, const int flags)
     {
-        throw std::invalid_argument("Unsupported imread flag in this subset");
-    }
-
-    std::ifstream input(filename, std::ios::binary);
-    if (!input)
-    {
-        throw std::runtime_error("Failed to open image: " + filename);
-    }
-
-    const auto [kind, binary, cols, rows, maxValue] = parseHeader(input);
-    Mat image(rows, cols);
-
-    if (binary)
-    {
-        skipRasterWhitespace(input);
-    }
-
-    if (kind == NetpbmKind::Pbm)
-    {
-        if (binary)
+        if (flags < 0)
         {
-            const std::size_t bytesPerRow = (cols + 7U) / 8U;
-            for (std::size_t row = 0; row < rows; ++row)
+            throw std::invalid_argument("Unsupported imread flag");
+        }
+
+        try
+        {
+            if (std::ifstream sniff(filename, std::ios::binary); sniff)
             {
-                for (std::size_t byteIndex = 0; byteIndex < bytesPerRow; ++byteIndex)
+                char magic[2] = {};
+                if (sniff.read(magic, 2))
                 {
-                    const int byte = input.get();
-                    if (byte == std::char_traits<char>::eof())
+                    for (const auto& [sig, decodeFn] : decoderRegistry())
                     {
-                        throw std::runtime_error("PBM raster data size mismatch");
-                    }
-                    for (std::size_t bit = 0; bit < 8; ++bit)
-                    {
-                        const std::size_t col = byteIndex * 8U + bit;
-                        if (col >= cols)
+                        if (sig[0] == 'P')
                         {
-                            continue;
+                            if (magic[0] == 'P' && magic[1] >= '1' && magic[1] <= '6')
+                            {
+                                return decodeFn(filename, flags);
+                            }
                         }
-                        const int pbmBit = byte >> (7U - bit) & 0x1;
-                        image.set(row, col, toGrayFromBit(pbmBit));
+                        else if (magic[0] == sig[0] && magic[1] == sig[1])
+                        {
+                            return decodeFn(filename, flags);
+                        }
                     }
                 }
             }
-            return image;
+        }
+        catch (const std::exception&)
+        {
         }
 
-        for (std::size_t i = 0; i < image.size(); ++i)
+        return {};
+    }
+
+    bool imwrite(const std::string& filename, const Mat& img, const std::vector<int>& params)
+    {
+        if (img.empty())
         {
-            const int pbmBit = std::stoi(readHeaderToken(input));
-            if (pbmBit != 0 && pbmBit != 1)
+            return false;
+        }
+
+        try
+        {
+            const std::string ext = lowercaseExt(filename);
+            for (const auto& [encExt, encodeFn] : encoderRegistry())
             {
-                throw std::runtime_error("Invalid PBM pixel value");
+                if (ext == encExt)
+                {
+                    return encodeFn(filename, img, params);
+                }
             }
-            image.data()[i] = toGrayFromBit(pbmBit);
         }
-        return image;
-    }
-
-    if (kind == NetpbmKind::Pgm)
-    {
-        for (std::size_t i = 0; i < image.size(); ++i)
+        catch (const std::exception&)
         {
-            const int sample = binary
-                                   ? readBinarySample(input, maxValue)
-                                   : std::stoi(readHeaderToken(input));
-            if (sample < 0 || sample > maxValue)
-            {
-                throw std::runtime_error("Invalid PGM pixel value");
-            }
-            image.data()[i] = scaleSampleToByte(sample, maxValue);
-        }
-        return image;
-    }
-
-    for (std::size_t i = 0; i < image.size(); ++i)
-    {
-        const int r = binary
-                          ? readBinarySample(input, maxValue)
-                          : std::stoi(readHeaderToken(input));
-        const int g = binary
-                          ? readBinarySample(input, maxValue)
-                          : std::stoi(readHeaderToken(input));
-        const int b = binary
-                          ? readBinarySample(input, maxValue)
-                          : std::stoi(readHeaderToken(input));
-
-        if (r < 0 || r > maxValue || g < 0 || g > maxValue || b < 0 || b > maxValue)
-        {
-            throw std::runtime_error("Invalid PPM pixel value");
         }
 
-        const double rNorm = static_cast<double>(r) / static_cast<double>(maxValue);
-        const double gNorm = static_cast<double>(g) / static_cast<double>(maxValue);
-        const double bNorm = static_cast<double>(b) / static_cast<double>(maxValue);
-        const int gray = static_cast<int>(std::lround(
-            (0.299 * rNorm + 0.587 * gNorm + 0.114 * bNorm) * 255.0));
-        image.data()[i] = static_cast<std::uint8_t>(std::clamp(gray, 0, 255));
+        return false;
     }
-
-    return image;
-}
-
-bool imwrite(const std::string& filename, const Mat& img, const std::vector<int>& params)
-{
-    if (!params.empty())
-    {
-        throw std::invalid_argument("imwrite params are not supported in this subset");
-    }
-    if (img.empty())
-    {
-        throw std::invalid_argument("Cannot save an empty image");
-    }
-
-    std::ofstream output(filename, std::ios::binary);
-    if (!output)
-    {
-        throw std::runtime_error("Failed to create output image: " + filename);
-    }
-
-    if (const std::string ext = lowercaseExt(filename); ext == ".pbm")
-    {
-        writePbm(img, output);
-    }
-    else if (ext == ".ppm")
-    {
-        writePpm(img, output);
-    }
-    else
-    {
-        writePgm(img, output);
-    }
-
-    if (!output.good())
-    {
-        throw std::runtime_error("Failed while writing output image: " + filename);
-    }
-
-    return true;
-}
 } // namespace mcv

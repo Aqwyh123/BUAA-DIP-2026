@@ -1,31 +1,116 @@
-#include "core/arithm.hpp"
+#include "core/mat.hpp"
 #include "imgcodecs/imgcodecs.hpp"
 #include "imgproc/imgproc.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <exception>
 #include <iostream>
+#include <ranges>
 #include <string>
+#include <vector>
 
-namespace {
-void printUsage()
+namespace
 {
-    std::cout
-        << "Usage:\n"
-        << "  mcv open <input.{pbm|pgm|ppm}>\n"
-        << "  mcv equalize <input> <output.{pbm|pgm|ppm}>\n"
-        << "  mcv linear <input> <output.{pbm|pgm|ppm}> <alpha> <beta>\n"
-        << "  mcv stretch <input> <output.{pbm|pgm|ppm}> [outLow outHigh]\n";
-}
+    mcv::Mat dftToVisual(const mcv::Mat& complexSpectrum)
+    {
+        const std::size_t rows = complexSpectrum.rows();
+        const std::size_t cols = complexSpectrum.cols();
 
-int parseInt(const char* text)
-{
-    return std::stoi(std::string(text));
-}
+        std::vector<double> magnitude(rows * cols);
+        for (std::size_t r = 0; r < rows; ++r)
+            for (std::size_t c = 0; c < cols; ++c)
+            {
+                float re, im;
+                const std::size_t base = (r * cols + c) * 2 * sizeof(float);
+                std::memcpy(&re, &complexSpectrum.data()[base], sizeof(float));
+                std::memcpy(&im, &complexSpectrum.data()[base + sizeof(float)], sizeof(float));
+                magnitude[r * cols + c] = std::log1p(std::sqrt(re * re + im * im));
+            }
 
-double parseDouble(const char* text)
-{
-    return std::stod(std::string(text));
-}
+        std::vector<double> shifted(rows * cols);
+        const std::size_t rHalf = rows / 2;
+        const std::size_t cHalf = cols / 2;
+        for (std::size_t r = 0; r < rows; ++r)
+            for (std::size_t c = 0; c < cols; ++c)
+                shifted[(r + rHalf) % rows * cols + (c + cHalf) % cols] = magnitude[r * cols + c];
+
+        auto sorted = shifted;
+        const std::size_t n = sorted.size();
+        std::ranges::sort(sorted);
+        const std::size_t loIdx = n / 200;
+        const std::size_t hiIdx = n - 1 - n / 200;
+        const double loVal = sorted[loIdx];
+        const double hiVal = sorted[hiIdx];
+        const double range = hiVal - loVal;
+
+        mcv::Mat dst(rows, cols);
+        if (range < 1e-12) return dst;
+
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            const double clamped = std::clamp(shifted[i], loVal, hiVal);
+            const double norm = (clamped - loVal) / range;
+            const double gamma = std::pow(norm, 1.0 / 2.2);
+            dst.data()[i] = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(gamma * 255.0)), 0, 255));
+        }
+        return dst;
+    }
+
+    mcv::Mat dctToVisual(const mcv::Mat& coefficients)
+    {
+        const std::size_t rows = coefficients.rows();
+        const std::size_t cols = coefficients.cols();
+
+        std::vector<double> values(rows * cols);
+        for (std::size_t r = 0; r < rows; ++r)
+            for (std::size_t c = 0; c < cols; ++c)
+                values[r * cols + c] = std::log1p(std::abs(static_cast<double>(coefficients.at<float>(r, c))));
+
+        auto sorted = values;
+        const std::size_t n = sorted.size();
+        std::ranges::sort(sorted);
+        const std::size_t loIdx = n / 200;
+        const std::size_t hiIdx = n - 1 - n / 200;
+        const double loVal = sorted[loIdx];
+        const double hiVal = sorted[hiIdx];
+        const double range = hiVal - loVal;
+
+        mcv::Mat dst(rows, cols);
+        if (range < 1e-12) return dst;
+
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            const double clamped = std::clamp(values[i], loVal, hiVal);
+            const double norm = (clamped - loVal) / range;
+            const double gamma = std::pow(norm, 1.0 / 2.2);
+            dst.data()[i] = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(gamma * 255.0)), 0, 255));
+        }
+        return dst;
+    }
+
+    void printUsage()
+    {
+        std::cout
+            << "Usage:\n"
+            << "  mcv open <input.{bmp|pbm|pgm|ppm|pnm}>\n"
+            << "  mcv equalize <input> <output.{bmp|pbm|pgm|ppm|pnm}>\n"
+            << "  mcv dft|fourier <input> <output.{bmp|pbm|pgm|ppm|pnm}>\n"
+            << "  mcv dct|cosine <input> <output.{bmp|pbm|pgm|ppm|pnm}>\n"
+            << "  mcv linear <input> <output.{bmp|pbm|pgm|ppm|pnm}> <alpha> <beta>\n"
+            << "  mcv stretch <input> <output.{bmp|pbm|pgm|ppm|pnm}> [outLow outHigh]\n";
+    }
+
+    int parseInt(const char* text)
+    {
+        return std::stoi(std::string(text));
+    }
+
+    double parseDouble(const char* text)
+    {
+        return std::stod(std::string(text));
+    }
 } // namespace
 
 int main(const int argc, char* argv[])
@@ -42,13 +127,19 @@ int main(const int argc, char* argv[])
         const std::string inputPath = argv[2];
 
         const auto image = mcv::imread(inputPath, mcv::IMREAD_GRAYSCALE);
+        if (image.empty())
+        {
+            std::cerr << "Error: Failed to load image: " << inputPath << '\n';
+            return 2;
+        }
 
         if (cmd == "open")
         {
             std::cout << "Opened image: " << inputPath << "\n"
-                      << "  rows: " << image.rows() << "\n"
-                      << "  cols: " << image.cols() << "\n"
-                      << "  pixels: " << image.size() << "\n";
+                << "  rows: " << image.rows() << "\n"
+                << "  cols: " << image.cols() << "\n"
+                << "  channels: " << image.channels() << "\n"
+                << "  pixels: " << image.size() << "\n";
             return 0;
         }
 
@@ -62,6 +153,32 @@ int main(const int argc, char* argv[])
             mcv::Mat output;
             mcv::equalizeHist(image, output);
             mcv::imwrite(argv[3], output);
+            return 0;
+        }
+
+        if (cmd == "dft" || cmd == "fourier")
+        {
+            if (argc != 4)
+            {
+                printUsage();
+                return 1;
+            }
+            mcv::Mat spectrum;
+            mcv::dft(image, spectrum);
+            mcv::imwrite(argv[3], dftToVisual(spectrum));
+            return 0;
+        }
+
+        if (cmd == "dct" || cmd == "cosine")
+        {
+            if (argc != 4)
+            {
+                printUsage();
+                return 1;
+            }
+            mcv::Mat coefficients;
+            mcv::dct(image, coefficients);
+            mcv::imwrite(argv[3], dctToVisual(coefficients));
             return 0;
         }
 
@@ -99,8 +216,8 @@ int main(const int argc, char* argv[])
             mcv::Mat output;
             mcv::normalize(image,
                            output,
-                           static_cast<double>(outLow),
-                           static_cast<double>(outHigh),
+                           outLow,
+                           outHigh,
                            mcv::NORM_MINMAX);
             mcv::imwrite(argv[3], output);
             return 0;

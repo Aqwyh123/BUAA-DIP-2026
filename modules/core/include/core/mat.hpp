@@ -5,52 +5,83 @@
 #include <stdexcept>
 #include <vector>
 
-namespace mcv {
-class Mat
+namespace mcv
 {
-public:
-    Mat() = default;
-    Mat(std::size_t rows, std::size_t cols);
-
-    [[nodiscard]] std::size_t rows() const noexcept
+    class Mat
     {
-        return rows_;
-    }
+    public:
+        Mat() = default;
 
-    [[nodiscard]] std::size_t cols() const noexcept
-    {
-        return cols_;
-    }
+        enum Depth
+        {
+            DEPTH_8U = 0,
+            DEPTH_16U = 1,
+            DEPTH_32F = 2
+        };
 
-    [[nodiscard]] std::size_t size() const noexcept
-    {
-        return pixels_.size();
-    }
+        Mat(std::size_t rows, std::size_t cols, std::size_t channels = 1, Depth depth = DEPTH_8U);
 
-    [[nodiscard]] bool empty() const noexcept
-    {
-        return pixels_.empty();
-    }
+        [[nodiscard]] std::size_t rows() const noexcept
+        {
+            return rows_;
+        }
 
-    [[nodiscard]] std::uint8_t at(std::size_t row, std::size_t col) const;
-    void set(std::size_t row, std::size_t col, std::uint8_t value);
-    void convertTo(Mat& dst, int rtype, double alpha = 1.0, double beta = 0.0) const;
+        [[nodiscard]] std::size_t cols() const noexcept
+        {
+            return cols_;
+        }
 
-    [[nodiscard]] const std::vector<std::uint8_t>& data() const noexcept
-    {
-        return pixels_;
-    }
+        [[nodiscard]] std::size_t channels() const noexcept
+        {
+            return channels_;
+        }
 
-    [[nodiscard]] std::vector<std::uint8_t>& data() noexcept
-    {
-        return pixels_;
-    }
+        [[nodiscard]] std::size_t size() const noexcept
+        {
+            return rows_ * cols_;
+        }
 
-private:
-    [[nodiscard]] std::size_t offset(std::size_t row, std::size_t col) const;
+        [[nodiscard]] bool empty() const noexcept
+        {
+            return pixels_.empty();
+        }
 
-    std::size_t rows_{0};
-    std::size_t cols_{0};
-    std::vector<std::uint8_t> pixels_{};
-};
+        template <typename T>
+        T at(std::size_t row, std::size_t col) const;
+        template <typename T>
+        void set(std::size_t row, std::size_t col, T value);
+
+        void convertTo(Mat& dst, int rtype, double alpha = 1.0, double beta = 0.0) const;
+
+        [[nodiscard]] Depth depth() const noexcept
+        {
+            return depth_;
+        }
+
+        [[nodiscard]] std::size_t elemSize() const noexcept;
+
+        [[nodiscard]] const std::vector<std::uint8_t>& data() const noexcept
+        {
+            return pixels_;
+        }
+
+        [[nodiscard]] std::vector<std::uint8_t>& data() noexcept
+        {
+            return pixels_;
+        }
+
+        [[nodiscard]] std::size_t totalPixels() const noexcept
+        {
+            return rows_ * cols_;
+        }
+
+    private:
+        [[nodiscard]] std::size_t offset(std::size_t row, std::size_t col) const;
+
+        std::size_t rows_{0};
+        std::size_t cols_{0};
+        std::size_t channels_{1};
+        Depth depth_{DEPTH_8U};
+        std::vector<std::uint8_t> pixels_{};
+    };
 } // namespace mcv

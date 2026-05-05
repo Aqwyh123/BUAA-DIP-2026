@@ -1,10 +1,11 @@
 #include "core/mat.hpp"
-#include "core/arithm.hpp"
 #include "imgcodecs/imgcodecs.hpp"
 #include "imgproc/imgproc.hpp"
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -47,6 +48,101 @@ int main()
 
         assert(*minIt == 0);
         assert(*maxIt == 255);
+    }
+
+    {
+        mcv::Mat image(4, 4);
+        image.data() = {
+            10, 10, 10, 10,
+            10, 10, 10, 10,
+            10, 10, 10, 10,
+            10, 10, 10, 10
+        };
+
+        mcv::Mat spectrum;
+        mcv::dft(image, spectrum);
+
+        {
+            mcv::Mat image16(2, 2, 1, mcv::Mat::DEPTH_16U);
+            image16.set<std::uint16_t>(0, 0, 0);
+            image16.set<std::uint16_t>(0, 1, 128);
+            image16.set<std::uint16_t>(1, 0, 256);
+            image16.set<std::uint16_t>(1, 1, 512);
+
+            mcv::Mat spectrum16;
+            mcv::dft(image16, spectrum16);
+            assert(spectrum16.rows() == 2);
+            assert(spectrum16.cols() == 2);
+
+            mcv::Mat coefficients;
+            mcv::dct(image16, coefficients);
+            assert(coefficients.rows() == 2);
+            assert(coefficients.cols() == 2);
+        }
+        assert(spectrum.rows() == 4);
+        assert(spectrum.cols() == 4);
+        assert(spectrum.channels() == 2);
+        assert(spectrum.depth() == mcv::Mat::DEPTH_32F);
+
+        for (std::size_t r = 0; r < 4; ++r)
+            for (std::size_t c = 0; c < 4; ++c)
+            {
+                float real, imag;
+                const std::size_t base = (r * 4 + c) * 2 * sizeof(float);
+                std::memcpy(&real, &spectrum.data()[base], sizeof(float));
+                std::memcpy(&imag, &spectrum.data()[base + sizeof(float)], sizeof(float));
+                if (r == 0 && c == 0)
+                {
+                    assert(std::abs(real - 160.0F) < 0.01F);
+                    assert(std::abs(imag) < 0.01F);
+                }
+                else
+                {
+                    assert(std::abs(real) < 0.01F);
+                    assert(std::abs(imag) < 0.01F);
+                }
+            }
+
+        mcv::Mat coefficients;
+        mcv::dct(image, coefficients);
+        assert(coefficients.rows() == 4);
+        assert(coefficients.cols() == 4);
+        assert(coefficients.channels() == 1);
+        assert(coefficients.depth() == mcv::Mat::DEPTH_32F);
+        const auto dc = coefficients.at<float>(0, 0);
+
+        for (std::size_t r = 0; r < 4; ++r)
+            for (std::size_t c = 0; c < 4; ++c)
+                if (r != 0 || c != 0)
+                    assert(std::abs(coefficients.at<float>(r, c)) < 0.01F * std::abs(dc));
+    }
+
+    {
+        const mcv::Mat empty;
+
+        bool dftThrew = false;
+        try
+        {
+            mcv::Mat output;
+            mcv::dft(empty, output);
+        }
+        catch (const std::invalid_argument&)
+        {
+            dftThrew = true;
+        }
+        assert(dftThrew);
+
+        bool dctThrew = false;
+        try
+        {
+            mcv::Mat output;
+            mcv::dct(empty, output);
+        }
+        catch (const std::invalid_argument&)
+        {
+            dctThrew = true;
+        }
+        assert(dctThrew);
     }
 
     {

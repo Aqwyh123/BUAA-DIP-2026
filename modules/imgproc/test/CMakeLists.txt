@@ -1,8 +1,8 @@
-add_executable(mcv_imgproc_tests
-    test_imgproc.cpp
+add_executable(mcv_test_imgproc_core
+        test_imgproc.cpp
 )
 
-target_link_libraries(mcv_imgproc_tests PRIVATE mcv_imgproc mcv_imgcodecs)
+target_link_libraries(mcv_test_imgproc_core PRIVATE mcv_imgproc mcv_imgcodecs)
 
-add_test(NAME mcv_imgproc_tests COMMAND mcv_imgproc_tests)
+add_test(NAME mcv_test_imgproc_core COMMAND mcv_test_imgproc_core)
 
