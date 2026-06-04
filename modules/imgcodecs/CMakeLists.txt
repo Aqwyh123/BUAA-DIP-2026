@@ -1,6 +1,7 @@
 add_library(mcv_imgcodecs
         src/loadsave.cpp
         src/grfmt_bmp.cpp
+        src/grfmt_jpeg.cpp
         src/grfmt_pxm.cpp
 )
 

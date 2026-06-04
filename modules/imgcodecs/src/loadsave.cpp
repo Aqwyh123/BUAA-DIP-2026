@@ -63,7 +63,7 @@ namespace
         return entries;
     }
 
-    const std::array<EncoderEntry, 5>& encoderRegistry()
+    const std::array<EncoderEntry, 7>& encoderRegistry()
     {
         static const std::array entries = {
             EncoderEntry{
@@ -72,6 +72,20 @@ namespace
                 {
                     const mcv::BmpEncoder encoder(filename);
                     return encoder.write(image, params);
+                }
+            },
+            EncoderEntry{
+                ".jpg",
+                [](const std::string& filename, const mcv::Mat& image, const std::vector<int>& params)
+                {
+                    return mcv::JpegEncoder(filename).write(image, params);
+                }
+            },
+            EncoderEntry{
+                ".jpeg",
+                [](const std::string& filename, const mcv::Mat& image, const std::vector<int>& params)
+                {
+                    return mcv::JpegEncoder(filename).write(image, params);
                 }
             },
             EncoderEntry{
@@ -164,6 +178,29 @@ namespace mcv
                     return encodeFn(filename, img, params);
                 }
             }
+        }
+        catch (const std::exception&)
+        {
+        }
+
+        return false;
+    }
+
+    bool imencode(const std::string& ext,
+                  const Mat& img,
+                  std::vector<std::uint8_t>& buf,
+                  const std::vector<int>& params)
+    {
+        if (img.empty())
+            return false;
+
+        try
+        {
+            std::string lower = ext;
+            for (char& ch : lower)
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (lower == ".jpg" || lower == ".jpeg")
+                return JpegEncoder::encode(img, params, buf);
         }
         catch (const std::exception&)
         {

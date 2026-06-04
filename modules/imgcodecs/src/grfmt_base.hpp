@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 namespace mcv
 {
     class Mat;

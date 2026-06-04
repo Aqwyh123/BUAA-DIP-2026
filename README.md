@@ -22,13 +22,14 @@ cmake-build-debug\apps\mcv.exe dft <input> <output>
 cmake-build-debug\apps\mcv.exe dct <input> <output>
 cmake-build-debug\apps\mcv.exe linear <input> <output> <alpha> <beta>
 cmake-build-debug\apps\mcv.exe stretch <input> <output> [outLow outHigh]
+cmake-build-debug\apps\mcv.exe compress <input> <output.{jpg|jpeg}> [quality]
 ```
 
-常见支持格式：`BMP`、`PBM`、`PGM`、`PPM`、`PNM`。
+常见支持格式：`BMP`、`PBM`、`PGM`、`PPM`、`PNM`（读/写），`JPEG`（写）。
 
 ## 说明
 
 - `core`：提供 `Mat` 数据结构。
-- `imgcodecs`：提供 `imread` / `imwrite`。
+- `imgcodecs`：提供 `imread` / `imwrite` / `imencode`。
 - `imgproc`：提供 `normalize`、`dft`、`dct`、`calcHist`、`equalizeHist`。
 - 技术报告见 `REPORT.md`。

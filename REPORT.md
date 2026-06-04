@@ -35,6 +35,7 @@ MCV 是一个基于 C++20 的图像处理项目，目标是提供一套轻量、
 - 测试程序：
   - `mcv_test_imgcodecs_grfmt_bmp`
   - `mcv_test_imgcodecs_grfmt_pxm`
+  - `mcv_test_imgcodecs_grfmt_jpeg`
   - `mcv_test_imgproc_core`
 
 ### 2.3 构建命令
@@ -61,6 +62,7 @@ cmake-build-debug\apps\mcv.exe
   - `include/imgcodecs/imgcodecs.hpp`
   - `src/loadsave.cpp`
   - `src/grfmt_bmp.cpp`
+  - `src/grfmt_jpeg.cpp`
   - `src/grfmt_pxm.cpp`
 - `modules/imgproc`
   - `include/imgproc/imgproc.hpp`
@@ -113,10 +115,11 @@ cmake-build-debug\apps\mcv.exe
 
 ### 5.1 公共接口
 
-`imgcodecs` 对外提供两个核心接口：
+`imgcodecs` 对外提供三个核心接口：
 
 - `mcv::Mat imread(const std::string& filename, int flags = IMREAD_COLOR_BGR)`
 - `bool imwrite(const std::string& filename, const Mat& img, const std::vector<int>& params = {})`
+- `bool imencode(const std::string& ext, const Mat& img, std::vector<std::uint8_t>& buf, const std::vector<int>& params = {})`
 
 ### 5.2 读取模式
 
@@ -134,16 +137,32 @@ cmake-build-debug\apps\mcv.exe
 项目支持以下格式：
 
 - 读取：`BMP`、`PBM/PGM/PPM/PNM`
-- 写出：`BMP`、`PBM`、`PGM`、`PPM`、`PNM`
+- 写出：`BMP`、`JPEG`、`PBM`、`PGM`、`PPM`、`PNM`
 
 ### 5.4 分发方式
 
 编解码层采用按格式分发的设计：
 
 - `BMP` 由专门的 BMP 解码/编码实现处理
+- `JPEG` 由专门的 JPEG Baseline 编码器处理
 - `PXM` 系列由统一的 PNM/PBM/PGM/PPM 处理路径覆盖
 
 这种分层方式使新格式扩展更清晰：只需新增对应的解码器/编码器实现，并在分发入口处接入即可。
+
+### 5.5 JPEG 编码器
+
+JPEG 编码器为零外部依赖的纯 C++ Baseline DCT 实现：
+
+- BGR → YCbCr 色彩空间转换与 4:2:0 色度子采样
+- 8×8 二维 Type-II DCT（可分离实现）
+- 标准 JPEG 量化表，支持按质量参数缩放
+- Zigzag 扫描与 Huffman 编码（DC: DPCM，AC: 游程编码）
+
+编码参数支持：
+
+- `IMWRITE_JPEG_QUALITY` —— 质量等级 0–100，默认 95
+- `IMWRITE_JPEG_OPTIMIZE` —— 通过两遍编码自动计算最优 Huffman 表
+- `imencode` —— 内存编码接口，将 Mat 直接压缩为 JPEG 字节流
 
 ## 6. 图像处理模块：`imgproc`
 
@@ -191,6 +210,7 @@ mcv dft <input> <output>
 mcv dct <input> <output>
 mcv linear <input> <output> <alpha> <beta>
 mcv stretch <input> <output> [outLow outHigh]
+mcv compress <input> <output.{jpg|jpeg}> [quality]
 ```
 
 也支持别名：
@@ -206,6 +226,7 @@ mcv stretch <input> <output> [outLow outHigh]
 - `dct`：执行离散余弦变换并保存可视化结果
 - `linear`：执行线性亮度/对比度变换，参数为 `alpha` 和 `beta`
 - `stretch`：执行强度拉伸，支持可选输出区间 `outLow`、`outHigh`
+- `compress`：将输入图像以 JPEG 格式压缩输出，可指定 quality（0–100，默认 95）
 
 ### 7.4 错误处理
 
@@ -221,12 +242,14 @@ CLI 统一采用异常捕获与返回码机制：
 
 - `mcv_test_imgcodecs_grfmt_bmp`
 - `mcv_test_imgcodecs_grfmt_pxm`
+- `mcv_test_imgcodecs_grfmt_jpeg`
 - `mcv_test_imgproc_core`
 
 ### 8.1 测试关注点
 
 - BMP 读写路径
 - PXM 系列格式读写路径
+- JPEG 编码
 - 图像处理基础函数的正确性
 - CLI 依赖模块的集成行为
 
